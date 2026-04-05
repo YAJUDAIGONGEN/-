@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>アイスティー・パニック</title>
+    <style>
+        body { margin: 0; background: #000; font-family: sans-serif; overflow: hidden; touch-action: none; -webkit-user-select: none; }
+        #game-container { position: relative; width: 100vw; height: 100vh; background: #111; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        
+        /* 画像表示（z-indexで重なりを制御） */
+        .game-img { width: 100%; height: 100%; object-fit: contain; position: absolute; top: 0; left: 0; display: none; z-index: 5; }
+        
+        /* UI表示（スコアバーなど） */
+        #ui-layer { position: absolute; top: 20px; width: 90%; color: #fff; text-shadow: 2px 2px #000; pointer-events: none; text-align: center; z-index: 50; }
+        #score-bar { width: 100%; height: 10px; background: #333; border: 1px solid #fff; margin-top: 5px; }
+        #score-fill { width: 0%; height: 100%; background: #0f0; transition: width 0.1s; }
+
+        /* 全画面スクリーン（基本は非表示） */
+        .screen { position: absolute; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; color: #fff; text-align: center; padding: 20px; box-sizing: border-box; }
+        
+        /* スタート画面（これだけ暗転あり） */
+        #screen-start { background: rgba(0,0,0,0.85); }
+        
+        /* ゲームオーバー・クリア画面（暗転なし、背景画像がそのまま見える） */
+        .result-screen { background: none; }
+        
+        /* ボタン設定（ゲームプレイ中は大きく） */
+        .big-btn { padding: 20px 40px; font-size: 24px; background: #f00; color: #fff; border: 4px solid #fff; border-radius: 15px; margin-top: 20px; font-weight: bold; cursor: pointer; }
+        
+        /* リトライ・メニューボタン（小さくして画面端に配置） */
+        .small-btn { 
+            position: absolute; bottom: 20px; width: auto; min-width: 100px;
+            padding: 10px 15px; font-size: 16px; background: rgba(0,0,0,0.5); /* ほんのり背景を透かす */
+            color: #fff; border: 2px solid #fff; border-radius: 10px; 
+            font-weight: bold; cursor: pointer; pointer-events: auto; z-index: 110;
+        }
+        
+        /* リトライボタンは左下 */
+        .retry-btn { left: 20px; }
+        /* メインメニューボタンは右下 */
+        .menu-btn { right: 20px; }
+
+        .hidden { display: none !important; }
+        .warning-flash { animation: flash 0.2s infinite; }
+        @keyframes flash { from { filter: brightness(1); } to { filter: brightness(1.5) sepia(0.5); } }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <img id="img-safe" class="game-img" src="image_4.png">      <img id="img-dosing" class="game-img" src="image_9.png">    <img id="img-look" class="game-img" src="image_0.png">      <img id="img-over" class="game-img" src="image_6.png">      <img id="img-clear" class="game-img" src="image_13.png">    <div id="ui-layer" class="hidden">
+        <div id="status">状況: 安全</div>
+        <div id="score-text">睡眠度: 0%</div>
+        <div id="score-bar"><div id="score-fill"></div></div>
+    </div>
+
+    <div id="screen-start" class="screen">
+        <h1 style="color:#ffcc00; margin-bottom:10px;">野獣先輩の<br>アイスティー・パニック</h1>
+        <p>【遊び方】<br>長押しで薬を投入！<br>遠野がこっちを向く予兆で指を離せ！<br>見つからずに100%溜めればクリア！</p>
+        <button id="start-btn" class="big-btn">スタート</button>
+    </div>
+
+    <div id="screen-over" class="screen result-screen hidden">
+        <button onclick="location.reload()" class="small-btn retry-btn">リトライ</button>
+    </div>
+
+    <div id="screen-clear" class="screen result-screen hidden">
+        <button onclick="location.reload()" class="small-btn menu-btn">メインメニューへ</button>
+    </div>
+</div>
+
+<script>
+    let score = 0;
+    let isTapping = false;
+    let state = 'SAFE'; 
+    let gameActive = false;
+
+    const imgs = {
+        safe: document.getElementById('img-safe'),
+        dosing: document.getElementById('img-dosing'),
+        look: document.getElementById('img-look'),
+        over: document.getElementById('img-over'),
+        clear: document.getElementById('img-clear')
+    };
+
+    const screens = {
+        start: document.getElementById('screen-start'),
+        over: document.getElementById('screen-over'),
+        clear: document.getElementById('screen-clear')
+    };
+
+    function showImg(key) {
+        Object.values(imgs).forEach(img => img.style.display = 'none');
+        if(imgs[key]) imgs[key].style.display = 'block';
+    }
+
+    function showScreen(key) {
+        Object.values(screens).forEach(screen => screen.classList.add('hidden'));
+        if(screens[key]) screens[key].classList.remove('hidden');
+    }
+
+    // スタートボタン処理
+    document.getElementById('start-btn').onclick = function() {
+        showScreen('none'); // スタート画面を隠す
+        document.getElementById('ui-layer').classList.remove('hidden');
+        score = 0;
+        state = 'SAFE';
+        gameActive = true;
+        showImg('safe');
+        gameLoop();
+        scheduleLook();
+    };
+
+    function gameLoop() {
+        if (!gameActive) return;
+
+        if (isTapping) {
+            if (state === 'LOOK') { gameOver(); return; }
+            score += 0.5;
+            document.getElementById('score-fill').style.width = Math.min(score, 100) + '%';
+            document.getElementById('score-text').innerText = `睡眠度: ${Math.floor(score)}%`;
+            showImg('dosing');
+            document.getElementById('status').innerText = "状況: 投入中...";
+        } else {
+            if (state === 'SAFE' || state === 'WARNING') showImg('safe');
+            if (state === 'LOOK') showImg('look');
+            document.getElementById('status').innerText = "状況: 安全";
+        }
+
+        if (score >= 100) { gameClear(); return; }
+        requestAnimationFrame(gameLoop);
+    }
+
+    function scheduleLook() {
+        if (!gameActive) return;
+        setTimeout(() => {
+            if (!gameActive) return;
+            state = 'WARNING';
+            imgs.safe.classList.add('warning-flash');
+            setTimeout(() => {
+                if (!gameActive) return;
+                state = 'LOOK';
+                imgs.safe.classList.remove('warning-flash');
+                showImg('look');
+                document.getElementById('status').innerText = "状況: 危険！！";
+                setTimeout(() => {
+                    if (!gameActive || state === 'OVER') return;
+                    state = 'SAFE';
+                    showImg('safe');
+                    scheduleLook();
+                }, 1300); 
+            }, 800); 
+        }, Math.random() * 3000 + 2000);
+    }
+
+    function gameOver() {
+        gameActive = false;
+        showImg('over'); // 警察画像を表示
+        document.getElementById('ui-layer').classList.add('hidden'); // スコアUIを隠す
+        showScreen('over'); // リトライボタンを表示（暗転なし）
+    }
+
+    function gameClear() {
+        gameActive = false;
+        showImg('clear'); // 確定画像を表示
+        document.getElementById('ui-layer').classList.add('hidden');
+        showScreen('clear'); // メニューボタンを表示（暗転なし）
+    }
+
+    const container = document.getElementById('game-container');
+    container.oncontextmenu = () => false; 
+    container.ontouchstart = (e) => { if(gameActive) { e.preventDefault(); isTapping = true; } };
+    container.ontouchend = () => { isTapping = false; };
+    container.onmousedown = () => { if(gameActive) isTapping = true; };
+    container.onmouseup = () => { isTapping = false; };
+</script>
+</body>
+</html>
